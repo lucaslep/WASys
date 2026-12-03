@@ -9,7 +9,6 @@ from utils import (
     start_webdriver,
     setup_logger,
     Helpers,
-    update_whatsapp_waiting_qrcode,
 )
 from config.globals import set_db_connection, set_app_path, get_app_dir
 import time
@@ -75,11 +74,9 @@ if __name__ == "__main__":
             driver = start_webdriver(visible=browser_visible)
 
         whatsapp_page = WhatsappPage(driver)
-        if not whatsapp_page.is_logged():
-            whatsapp_page.login()
+        whatsapp_page.login()
 
         logger.info("Conectado ao whatsapp com sucesso!")
-        update_whatsapp_waiting_qrcode("N")
 
         while True:
             if not Helpers.has_internet_connection():

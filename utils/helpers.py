@@ -1,4 +1,9 @@
-import re, qrcode, os, requests
+import os
+import re
+import subprocess
+
+import qrcode
+import requests
 
 
 class Helpers:
@@ -59,6 +64,11 @@ class Helpers:
             return False
 
     @staticmethod
-    def kill_process(process_name):
-        command = "Get-Process *" + process_name + "* | ForEach-Object { $_.Kill() }"
-        os.system(f'powershell -Command "{command}"')
+    def kill_process(image_name):
+        subprocess.run(
+            ["taskkill.exe", "/F", "/IM", image_name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            check=False,
+        )

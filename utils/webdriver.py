@@ -1,48 +1,60 @@
+import logging
+import os
+from pathlib import Path
+from subprocess import CREATE_NO_WINDOW
+
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service as ChromeService
 from webdriver_manager.chrome import ChromeDriverManager
-from subprocess import CREATE_NO_WINDOW
+from webdriver_manager.core.os_manager import OperationSystemManager
+
 from config.globals import get_app_dir
 from config.settings import settings
 from exceptions import DriverInitException
+from utils.chrome_version import find_chrome, read_executable_version
 from utils.helpers import Helpers
-import os
-import logging
 
 logger = logging.getLogger("main")
 
-def start_webdriver(visible: bool = None):
+
+class ChromeVersionManager(OperationSystemManager):
+    def __init__(self, chrome_version: str):
+        super().__init__()
+        self.chrome_version = chrome_version
+
+    def get_browser_version_from_os(self, browser_type=None):
+        return self.chrome_version
+
+
+def start_webdriver(visible: bool | None = None):
     if visible is None:
         visible = settings.browser_visible
-    
+
     logger.info(f"Iniciando WebDriver (Configuração Visível: {visible})")
 
-    # Tenta limpar processos antigos ANTES de começar para evitar conflitos de perfil
-    Helpers.kill_process("chrome")
-    
-    # Limpa o arquivo de trava do perfil se existir
-    user_data_dir = os.path.join(get_app_dir(), "user_data")
-    lock_file = os.path.join(user_data_dir, "DevToolsActivePort")
-    if os.path.exists(lock_file):
-        try:
-            os.remove(lock_file)
-        except:
-            pass
-
     try:
-        driver_path = install_webdriver()
+        chrome_path = find_chrome()
+        chrome_version = read_executable_version(chrome_path)
+        logger.info("Chrome %s detectado em %s", chrome_version, chrome_path)
+        driver_path = install_webdriver(chrome_version)
 
-        if not driver_path.endswith(".exe"):
-            driver_path = os.path.dirname(driver_path) + r"\chromedriver.exe"
+        Helpers.kill_process("chromedriver.exe")
+        Helpers.kill_process("chrome.exe")
+        lock_file = Path(get_app_dir()) / "user_data" / "DevToolsActivePort"
+        try:
+            lock_file.unlink(missing_ok=True)
+        except OSError as error:
+            logger.debug("Falha ao remover %s: %s", lock_file, error)
 
-        chrome_service = ChromeService(executable_path=driver_path)
-        chrome_service.creationflags = CREATE_NO_WINDOW
-
-        driver = webdriver.Chrome(
-            service=chrome_service,
-            options=get_chrome_options(visible),
+        chrome_service = ChromeService(
+            executable_path=str(driver_path),
+            popen_kw={"creation_flags": CREATE_NO_WINDOW},
         )
+        options = get_chrome_options(visible)
+        options.binary_location = str(chrome_path)
+
+        driver = webdriver.Chrome(service=chrome_service, options=options)
 
         driver.set_page_load_timeout(30)
 
@@ -55,7 +67,8 @@ def start_webdriver(visible: bool = None):
 
     except Exception as e:
         logger.error(f"Erro ao inicializar o WebDriver: {e}")
-        raise DriverInitException(str(e))
+        raise DriverInitException(str(e)) from e
+
 
 def get_chrome_options(visible: bool):
     options = Options()
@@ -95,9 +108,33 @@ def get_chrome_options(visible: bool):
 
     return options
 
-def install_webdriver():
-    try:
-        return ChromeDriverManager().install()
-    except Exception as e:
-        logger.warning(f"Falha ao instalar ChromeDriver padrão, tentando fallback: {e}")
-        return ChromeDriverManager(driver_version="109.0.5414.74").install()
+
+def install_webdriver(chrome_version: str) -> Path:
+    configured_driver = os.environ.get("SE_CHROMEDRIVER")
+    if configured_driver:
+        driver_path = Path(configured_driver).resolve()
+    else:
+        version_manager = ChromeVersionManager(chrome_version)
+        manager = ChromeDriverManager(os_system_manager=version_manager)
+        try:
+            driver_path = Path(manager.install())
+        except Exception as error:
+            raise RuntimeError(
+                f"Não foi possível obter um ChromeDriver para o Chrome {chrome_version}. "
+                f"Detalhes: {error}"
+            ) from error
+        if driver_path.suffix.lower() != ".exe":
+            driver_path = driver_path.with_name("chromedriver.exe")
+
+    driver_version = read_executable_version(driver_path)
+    chrome_parts = chrome_version.split(".")
+    # Chrome for Testing permite usar o driver do mesmo marco quando o build não existe.
+    prefix_length = 1 if int(chrome_parts[0]) >= 115 else 3
+    if driver_version.split(".")[:prefix_length] != chrome_parts[:prefix_length]:
+        raise ValueError(
+            f"ChromeDriver {driver_version} incompatível com o Chrome {chrome_version}: "
+            f"{driver_path}"
+        )
+
+    logger.info("ChromeDriver %s selecionado em %s", driver_version, driver_path)
+    return driver_path

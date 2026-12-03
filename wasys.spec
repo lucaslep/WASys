@@ -19,6 +19,7 @@ a = Analysis(
     ],
     hiddenimports=[
         'selenium',
+        'selenium.webdriver.chrome.webdriver',
         'firebirdsql', 
         'webdriver_manager', 
         'webdriver_manager.chrome',
